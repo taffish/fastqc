@@ -1,105 +1,45 @@
-ARG FASTQC_VERSION=0.12.1
+ARG BASE=debian:12-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251
+FROM ${BASE} AS base
+RUN apt-get -o Acquire::Retries=3 update \
+ && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates \
+ && sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+FROM base AS fetcher
+RUN apt-get -o Acquire::Retries=3 update \
+ && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates curl unzip \
+ && cd /tmp && apt-get download novnc=1:1.3.0-1 \
+ && dpkg-deb -x novnc_*.deb /opt/novnc-payload \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fL --retry 3 https://github.com/s-andrews/FastQC/releases/download/v0.13.0/fastqc_v0.13.0.zip -o /tmp/fastqc.zip \
+ && echo 'c9504d47752e79ecfe61691e09bf367fc3f15167ac3fe83d9e33534fffbcc301  /tmp/fastqc.zip' | sha256sum -c - \
+ && unzip -q /tmp/fastqc.zip -d /opt \
+ && chmod 0755 /opt/FastQC/fastqc
 
-FROM debian:12-slim AS fetcher
-
-ENV DEBIAN_FRONTEND=noninteractive
-ARG FASTQC_VERSION
-
-RUN set -eux; \
-    for attempt in 1 2 3; do \
-      if apt-get -o Acquire::Retries=3 update \
-       && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-            ca-certificates \
-            curl \
-            unzip; then \
-        break; \
-      fi; \
-      if [ "$attempt" = "3" ]; then exit 1; fi; \
-      apt-get clean; \
-      rm -rf /var/lib/apt/lists/*; \
-      sleep 5; \
-    done; \
-    rm -rf /var/lib/apt/lists/*
-
-WORKDIR /tmp/build
-
-RUN curl -fsSL "https://www.bioinformatics.babraham.ac.uk/projects/fastqc/fastqc_v${FASTQC_VERSION}.zip" \
-      -o fastqc.zip \
- && unzip -q fastqc.zip -d /opt \
- && chmod 0755 /opt/FastQC/fastqc \
- && find /opt/FastQC/Help -type d -name .svn -prune -exec rm -rf {} +
-
-FROM debian:12-slim
-
-ENV DEBIAN_FRONTEND=noninteractive
-ARG FASTQC_VERSION
-
-RUN set -eux; \
-    for attempt in 1 2 3; do \
-      if apt-get -o Acquire::Retries=3 update \
-       && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-            bzip2 \
-            fontconfig \
-            fonts-dejavu-core \
-            gzip \
-            openjdk-17-jre-headless \
-            perl \
-            unzip; then \
-        break; \
-      fi; \
-      if [ "$attempt" = "3" ]; then exit 1; fi; \
-      apt-get clean; \
-      rm -rf /var/lib/apt/lists/*; \
-      sleep 5; \
-    done; \
-    rm -rf /var/lib/apt/lists/*
-
+FROM base
+RUN apt-get -o Acquire::Retries=3 update \
+ && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+      python3 openjdk-17-jre-headless fontconfig fonts-dejavu-core unzip gzip bzip2 \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+# noVNC 仅需静态网页；不把 Debian novnc 元包的 Node/OpenStack CLI 依赖带入 runtime。
+RUN apt-get -o Acquire::Retries=3 update \
+ && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+      openjdk-17-jre xvfb x11-utils openbox x11vnc websockify python3-websockify xdotool \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 COPY --from=fetcher /opt/FastQC /opt/FastQC
-
-ENV PATH=/opt/FastQC:${PATH}
-
-RUN fastqc --version | grep -Fx "FastQC v${FASTQC_VERSION}" >/dev/null \
- && fastqc --help 2>&1 | grep -F "FastQC - A high throughput sequence QC analysis tool" >/dev/null \
- && java -version 2>&1 | grep -E "version|openjdk" >/dev/null \
- && perl -MFindBin -MGetopt::Long -e 'print qq(ok\n)' | grep -Fx ok >/dev/null
-
-RUN set -eux; \
-    mkdir -p /tmp/fastqc-test/out; \
-    cd /tmp/fastqc-test; \
-    printf "@r1\nACGTACGTACGTACGTACGTACGT\n+\nFFFFFFFFFFFFFFFFFFFFFFFF\n@r2\nTGCATGCATGCATGCATGCATGCA\n+\nFFFFFFFFFFFFFFFFFFFFFFFF\n" > reads.fq; \
-    fastqc --quiet --outdir out reads.fq; \
-    test -s out/reads_fastqc.html; \
-    test -s out/reads_fastqc.zip; \
-    unzip -p out/reads_fastqc.zip reads_fastqc/summary.txt | grep -F "Basic Statistics" >/dev/null; \
-    gzip -c reads.fq > reads.fastq.gz; \
-    mkdir -p gzout; \
-    fastqc --quiet --outdir gzout reads.fastq.gz; \
-    test -s gzout/reads_fastqc.html; \
-    test -s gzout/reads_fastqc.zip; \
-    bzip2 -c reads.fq > reads.fastq.bz2; \
-    mkdir -p bzout; \
-    fastqc --quiet --outdir bzout reads.fastq.bz2; \
-    test -s bzout/reads_fastqc.html; \
-    test -s bzout/reads_fastqc.zip; \
-    printf "@HD\tVN:1.0\tSO:unsorted\n@SQ\tSN:chr1\tLN:1000\nr1\t0\tchr1\t1\t60\t24M\t*\t0\t0\tACGTACGTACGTACGTACGTACGT\tFFFFFFFFFFFFFFFFFFFFFFFF\n" > reads.sam; \
-    mkdir -p samout; \
-    fastqc --quiet --format sam --outdir samout reads.sam; \
-    test -s samout/reads_fastqc.html; \
-    test -s samout/reads_fastqc.zip; \
-    printf "Adapter1\tACGTACGTACGT\n" > adapters.txt; \
-    mkdir -p optout; \
-    fastqc --quiet --nogroup --svg --kmers 5 --memory 256 --threads 1 --adapters adapters.txt --outdir optout reads.fq; \
-    test -s optout/reads_fastqc.html; \
-    test -s optout/reads_fastqc.zip; \
-    unzip -l optout/reads_fastqc.zip | grep -F ".svg" >/dev/null; \
-    mkdir -p extractout; \
-    fastqc --quiet --extract --outdir extractout reads.fq; \
-    test -d extractout/reads_fastqc; \
-    test -s extractout/reads_fastqc/fastqc_data.txt; \
-    cd /; \
-    rm -rf /tmp/fastqc-test
-
-WORKDIR /root
-
-ENV TAFFISH_ENV=TAFFISH
-ENV TAFFISH_NAME=fastqc
+COPY --from=fetcher /opt/novnc-payload/usr/share/novnc /usr/share/novnc
+COPY --from=fetcher /opt/novnc-payload/usr/share/doc/novnc/copyright /usr/share/novnc/DEBIAN-COPYRIGHT
+COPY docker/smoke.py /usr/local/libexec/fastqc/smoke.py
+COPY docker/rfb-probe.py docker/gui-test.py /usr/local/libexec/fastqc/
+COPY docker/fastqc-gui /usr/local/bin/fastqc-gui
+ENV PATH=/opt/FastQC:${PATH} \
+    PYTHONDONTWRITEBYTECODE=1 \
+    TAFFISH_ENV=TAFFISH \
+    TAFFISH_NAME=fastqc
+# 构建门只验证稳定的版本、帮助与解释器；HTML/PNG/SVG 全部留给离线 runtime smoke。
+RUN chmod 0755 /usr/local/bin/fastqc-gui \
+ && fastqc-gui --help >/dev/null \
+ && fastqc --version | grep -Fx 'FastQC v0.13.0' \
+ && fastqc --help | grep -F -- '--phred64' \
+ && python3 -c 'import argparse, gzip, bz2, zipfile' \
+ && java -version
+WORKDIR /tmp

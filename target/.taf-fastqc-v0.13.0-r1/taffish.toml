@@ -1,0 +1,47 @@
+[package]
+name = "fastqc"
+kind = "tool"
+version = "0.13.0"
+release = 1
+license = "Apache-2.0"
+main = "src/main.taf"
+
+[repository]
+url = "https://github.com/taffish/fastqc"
+
+[command]
+name = "taf-fastqc"
+
+[runtime]
+pipe = true
+command_mode = true
+
+[container]
+image = "ghcr.io/taffish/fastqc:0.13.0-r1"
+dockerfile = "docker/Dockerfile"
+build_platforms = "linux/amd64,linux/arm64"
+
+[meta]
+domain = "bio"
+categories = ["fastq", "quality-control", "sequencing", "reports"]
+keywords = ["fastqc", "fastq", "qc", "quality-control", "html-report", "sam", "bam", "sequencing"]
+description = "FastQC read quality control with offline HTML and ZIP reports."
+
+[upstream]
+name = "FastQC"
+type = "github"
+repo = "s-andrews/FastQC"
+homepage = "https://www.bioinformatics.babraham.ac.uk/projects/fastqc/"
+release_url = "https://github.com/s-andrews/FastQC/releases/tag/v0.13.0"
+downloads = "https://github.com/s-andrews/FastQC/releases/download/v0.13.0/fastqc_v0.13.0.zip"
+version = "0.13.0"
+license = "GPL-3.0-or-later"
+citation = "Andrews S. FastQC: a quality control tool for high throughput sequence data. 2010."
+watch = "tags"
+strip_prefix = "v"
+
+[smoke]
+backend = "docker"
+timeout = 180
+exist = ["fastqc", "java", "python3", "unzip", "gzip", "bzip2", "fastqc-gui", "Xvfb", "openbox", "x11vnc", "websockify", "xdotool"]
+test = ["fastqc --version | grep -Fx 'FastQC v0.13.0'", "fastqc --help | grep -F -- '--phred64'", "java -version 2>&1 | grep -F 'openjdk'", "python3 -c 'import argparse, gzip, bz2, zipfile'", "python3 /usr/local/libexec/fastqc/smoke.py fastq", "python3 /usr/local/libexec/fastqc/smoke.py gzip", "python3 /usr/local/libexec/fastqc/smoke.py bzip2", "python3 /usr/local/libexec/fastqc/smoke.py sam", "python3 /usr/local/libexec/fastqc/smoke.py bam", "python3 /usr/local/libexec/fastqc/smoke.py filter", "python3 /usr/local/libexec/fastqc/smoke.py empty", "python3 /usr/local/libexec/fastqc/smoke.py phred64", "python3 /usr/local/libexec/fastqc/smoke.py png", "python3 /usr/local/libexec/fastqc/smoke.py extract", "python3 /usr/local/libexec/fastqc/smoke.py stdin", "python3 /usr/local/libexec/fastqc/smoke.py config", "python3 /usr/local/libexec/fastqc/smoke.py errors", "fastqc-gui --help | grep -F -- '--host-port'", "python3 /usr/local/libexec/fastqc/gui-test.py session", "python3 /usr/local/libexec/fastqc/gui-test.py early", "python3 /usr/local/libexec/fastqc/gui-test.py wm-start-fail", "python3 /usr/local/libexec/fastqc/gui-test.py wm-stop-fail", "python3 /usr/local/libexec/fastqc/gui-test.py rfb-negative", "python3 /usr/local/libexec/fastqc/gui-test.py geometry-invalid", "python3 /usr/local/libexec/fastqc/gui-test.py ordinary-user"]

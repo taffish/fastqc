@@ -1,2 +1,0 @@
-<taf-app:container:ghcr.io/taffish/fastqc:0.12.1-r1>
-fastqc ::*ARGV*::

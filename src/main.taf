@@ -1,2 +1,2 @@
-<taf-app:container:ghcr.io/taffish/fastqc:0.12.1-r1>
+<taf-app:container:ghcr.io/taffish/fastqc:0.13.0-r1$@[docker/podman: --init]>
 fastqc ::*ARGV*::

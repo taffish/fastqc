@@ -1,0 +1,6 @@
+{
+  "artifact": "taf-fastqc-v0.13.0-r1",
+  "schema": "taffish.build/v1",
+  "source_sha256": "cb7d503c3b5225daf957cf0e5f84738b576cddd9571d25b7968d6245bccdd943",
+  "wrapper_sha256": "d76fdeee78afd70b9d4429bb46b1b7a6d87cb13e53d750c2af38f99179dae732"
+}

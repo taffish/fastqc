@@ -1,0 +1,313 @@
+#!/usr/bin/python3
+"""Run the official FastQC desktop in a supervised, private noVNC session."""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import uuid
+
+
+def emit(message):
+    try:
+        print('fastqc-gui: ' + message, flush=True)
+    except OSError as error:
+        if error.errno not in (5, 32):
+            raise
+        # 终端已经关闭时仍须完成子进程清理，日志输出不能中断 finally。
+        sys.stdout = open(os.devnull, 'w')
+
+
+def arguments():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--outdir', type=Path, default=Path.cwd(), help='persistent output directory (default: current directory)')
+    p.add_argument('--log-dir', type=Path, help='optional persistent parent for a unique private session/log directory')
+    p.add_argument('--port', type=int, default=5800, help='HTTP port, default 5800')
+    p.add_argument('--host-port', type=int, help='host mapped HTTP port for printed URL')
+    p.add_argument('--vnc-port', type=int, default=5901)
+    p.add_argument('--display', default=':1')
+    p.add_argument('--geometry', default='1440x900', help='virtual desktop WIDTHxHEIGHT: 1200..3840 by 768..2160 (default: 1440x900)')
+    p.add_argument('--bind-address', default='0.0.0.0', choices=['0.0.0.0', '127.0.0.1'])
+    p.add_argument('--url-host', default='127.0.0.1', help='printed host name only; does not change listening address')
+    p.add_argument('--startup-timeout', type=float, default=60)
+    a = p.parse_args()
+    if not re.fullmatch(r':[0-9]{1,4}', a.display):
+        p.error('display must have the form :N')
+    match = re.fullmatch(r'([0-9]+)x([0-9]+)', a.geometry)
+    if not match:
+        p.error('geometry must have the form WIDTHxHEIGHT')
+    a.width, a.height = map(int, match.groups())
+    if not 1200 <= a.width <= 3840 or not 768 <= a.height <= 2160:
+        p.error('desktop bounds: width 1200..3840, height 768..2160; smaller browsers can use resize=scale')
+    if any(not 1024 <= port <= 65535 for port in (a.port, a.vnc_port, a.host_port if a.host_port is not None else a.port)) or a.port == a.vnc_port:
+        p.error('use distinct unprivileged HTTP/VNC ports')
+    if not 1 <= a.startup_timeout <= 300:
+        p.error('startup timeout must be 1..300 seconds')
+    if not re.fullmatch(r'[A-Za-z0-9._-]+', a.url_host):
+        p.error('url-host must be a hostname or IPv4 address')
+    a.outdir = a.outdir.resolve()
+    return a
+
+
+class Session:
+    def __init__(self, args):
+        self.a = args
+        self.stopping = 0
+        self.children = {}
+        self.logs = []
+        self.endpoints = {}
+        if args.log_dir:
+            args.log_dir = args.log_dir.resolve()
+            args.log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(prefix='fastqc-gui-', dir=args.log_dir))
+        os.chmod(self.root, 0o700)
+        self.token = uuid.uuid4().hex
+        self.env = os.environ.copy()
+        for key, name in [('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache'),
+                          ('XDG_RUNTIME_DIR', 'runtime'), ('TMPDIR', 'tmp')]:
+            path = self.root / name
+            path.mkdir(mode=0o700)
+            self.env[key] = str(path)
+        self.env.update(DISPLAY=args.display, TMP=self.env['TMPDIR'], TEMP=self.env['TMPDIR'],
+                        PYTHONDONTWRITEBYTECODE='1')
+        # JVM 自行解析 JAVA_TOOL_OPTIONS；保留显式持久日志路径中的空格。
+        self.env['JAVA_TOOL_OPTIONS'] = '-Duser.home="' + self.env['HOME'].replace('"', '\\"') + '"'
+        self.env.pop('DBUS_SESSION_BUS_ADDRESS', None)
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, self.on_signal)
+
+    def on_signal(self, number, frame):
+        # 不异步抛异常：Popen 返回后必先登记 PID，再进入停止路径。
+        self.stopping = self.stopping or (signal.SIGTERM if number == signal.SIGHUP else number)
+
+    def start(self, name, command):
+        if self.stopping:
+            raise InterruptedError()
+        log = (self.root / (name + '.log')).open('wb')
+        self.logs.append(log)
+        child = subprocess.Popen(command, env=self.env, cwd=self.a.outdir, stdout=log,
+                                 stderr=subprocess.STDOUT, start_new_session=True,
+                                 umask=0o022 if name == 'app' else -1)
+        self.children[name] = child
+        (self.root / 'processes.json').write_text(json.dumps({k: v.pid for k, v in self.children.items()}))
+        if self.stopping:
+            raise InterruptedError()
+
+    def check(self):
+        if self.stopping:
+            raise InterruptedError()
+        for name, child in self.children.items():
+            if child.poll() is not None:
+                raise RuntimeError(f'{name} exited ({child.returncode}); log: {self.root / (name + ".log")}')
+
+    def run(self, argv):
+        return subprocess.run(argv, env=self.env, capture_output=True, text=True, timeout=3)
+
+    def capture_endpoints(self):
+        child = self.children.get('xvfb')
+        if not child:
+            return
+        number = self.a.display[1:]
+        lock = Path('/tmp/.X' + number + '-lock')
+        sock = Path('/tmp/.X11-unix/X' + number)
+        try:
+            ls = lock.lstat()
+            if not stat.S_ISREG(ls.st_mode) or int(lock.read_text().strip()) != child.pid:
+                return
+            self.endpoints[str(lock)] = (ls.st_dev, ls.st_ino)
+            ss = sock.lstat()
+            if stat.S_ISSOCK(ss.st_mode):
+                self.endpoints[str(sock)] = (ss.st_dev, ss.st_ino)
+        except (OSError, ValueError):
+            pass
+
+    def listener_owned(self, name, port):
+        # Linux /proc 中监听 inode 必须是本次子进程持有；拒绝借用既有端口。
+        child = self.children[name]
+        sockets = set()
+        for fd in Path(f'/proc/{child.pid}/fd').glob('*'):
+            try:
+                sockets.add(os.readlink(fd))
+            except OSError:
+                pass
+        for line in Path('/proc/net/tcp').read_text().splitlines()[1:]:
+            cols = line.split()
+            if int(cols[1].split(':')[1], 16) == port and cols[3] == '0A':
+                if 'socket:[' + cols[9] + ']' in sockets:
+                    return True
+        return False
+
+    def window(self):
+        found = self.run(['xdotool', 'search', '--onlyvisible', '--name', 'FastQC'])
+        if found.returncode:
+            return None
+        for wid in found.stdout.split():
+            # 主窗口必须有 FastQC WM_CLASS，避开临时窗口与同名文本。
+            classname = self.run(['xprop', '-id', wid, 'WM_CLASS']).stdout
+            if 'fastqc' not in classname.lower():
+                continue
+            w, h = self.a.width - 32, self.a.height - 88
+            self.run(['xdotool', 'windowsize', wid, str(w), str(h)])
+            self.run(['xdotool', 'windowmove', wid, '16', '56'])
+            # Java/AWT reparent 后 xdotool 会重复加装饰偏移；用 X server 的绝对坐标。
+            data = self.run(['xwininfo', '-id', wid]).stdout
+            labels = {'X': 'Absolute upper-left X', 'Y': 'Absolute upper-left Y',
+                      'WIDTH': 'Width', 'HEIGHT': 'Height'}
+            values = {'WINDOW': wid}
+            for key, label in labels.items():
+                match = re.search(r'^\s*' + label + r':\s*(-?\d+)\s*$', data, re.M)
+                if match:
+                    values[key] = match.group(1)
+            if not all(key in values for key in ('X', 'Y', 'WIDTH', 'HEIGHT')):
+                continue
+            x, y, width, height = [int(values[k]) for k in ('X', 'Y', 'WIDTH', 'HEIGHT')]
+            if width == w and height == h and 0 <= x <= 40 and 32 <= y <= 88 and x + width <= self.a.width and y + height <= self.a.height:
+                values['desktop'] = self.a.geometry
+                (self.root / 'geometry.json').write_text(json.dumps(values))
+                return values
+        return None
+
+    def serve(self):
+        a = self.a
+        emit(f'starting; logs: {self.root}')
+        url = f'http://{a.url_host}:{a.host_port or a.port}/vnc.html?autoconnect=1&resize=scale'
+        emit(f'host URL: {url}')
+        emit(f'SSH: ssh -L {a.host_port or a.port}:127.0.0.1:{a.host_port or a.port} USER@HOST')
+        emit('Ctrl-C stops this session; no authentication: publish HTTP only on host loopback.')
+        # 持久输出使用通常的可读权限；私有 HOME/XDG/log 根仍是 0700。
+        private_mask = os.umask(0o022)
+        try:
+            a.outdir.mkdir(parents=True, exist_ok=True)
+        finally:
+            os.umask(private_mask)
+        if not os.access(a.outdir, os.W_OK):
+            raise RuntimeError('output directory is not writable')
+        for endpoint in (Path('/tmp/.X' + a.display[1:] + '-lock'), Path('/tmp/.X11-unix/X' + a.display[1:])):
+            if os.path.lexists(endpoint):
+                raise RuntimeError(f'occupied display endpoint (not removed): {endpoint}')
+        for host, port in ((a.bind_address, a.port), ('127.0.0.1', a.vnc_port)):
+            with socket.socket() as probe:
+                # 与实际监听器一致地允许 TIME_WAIT；不使用 SO_REUSEPORT。
+                # 活跃监听仍会拒绝绑定，启动后的 PID/inode 归属检查继续防竞态。
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                probe.bind((host, port))
+        web = self.root / 'web'
+        web.mkdir(mode=0o700)
+        for source in Path('/usr/share/novnc').iterdir():
+            (web / source.name).symlink_to(source)
+        (web / 'session-id').write_text(self.token)
+        limit = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (min(limit[0], 1024), limit[1]))
+        self.start('xvfb', ['Xvfb', a.display, '-screen', '0', a.geometry + 'x24', '-nolisten', 'tcp', '-ac'])
+        deadline = time.monotonic() + a.startup_timeout
+        while self.run(['xdpyinfo', '-display', a.display]).returncode:
+            self.check()
+            self.capture_endpoints()
+            if time.monotonic() > deadline:
+                raise RuntimeError('Xvfb startup timeout')
+            time.sleep(0.05)
+        self.capture_endpoints()
+        self.start('wm', ['openbox', '--sm-disable'])
+        self.start('vnc', ['x11vnc', '-display', a.display, '-rfbport', str(a.vnc_port), '-localhost',
+                           '-forever', '-shared', '-nopw', '-noxdamage', '-noxrecord', '-quiet'])
+        self.start('bridge', ['/usr/bin/websockify', '--web', str(web),
+                              a.bind_address + ':' + str(a.port), '127.0.0.1:' + str(a.vnc_port)])
+        # Swing 不需要会话 D-Bus；避免未知普通 UID 被 dbus passwd 查询拒绝。
+        self.start('app', ['fastqc'])
+        spec = importlib.util.spec_from_file_location('rfb', '/usr/local/libexec/fastqc/rfb-probe.py')
+        rfb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rfb)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        while True:
+            self.check()
+            try:
+                owned = self.listener_owned('vnc', a.vnc_port) and self.listener_owned('bridge', a.port)
+                if owned:
+                    rfb.probe(a.vnc_port, a.width, a.height, timeout=0.5)
+                    with opener.open(f'http://127.0.0.1:{a.port}/session-id', timeout=0.5) as response:
+                        matched = response.read(128).decode() == self.token
+                    if matched and self.window():
+                        self.check()
+                        break
+            except (OSError, ValueError):
+                pass
+            if time.monotonic() > deadline:
+                raise RuntimeError('GUI readiness timeout; inspect component logs')
+            time.sleep(0.1)
+        emit(f'ready; {url}; desktop={a.geometry}; geometry={self.root / "geometry.json"}')
+        while True:
+            if self.stopping:
+                raise InterruptedError()
+            app = self.children['app']
+            if app.poll() == 0:
+                return 0
+            self.check()
+            time.sleep(0.1)
+
+    def cleanup(self):
+        emit(f'stopping; logs: {self.root}')
+        # 最早 INT 可能先于 Xvfb 的 socket 创建；有限等待并只记录 PID 归属匹配的端点。
+        if 'xvfb' in self.children and not self.endpoints:
+            for _ in range(10):
+                self.capture_endpoints()
+                if self.endpoints or self.children['xvfb'].poll() is not None:
+                    break
+                time.sleep(0.05)
+        for child in reversed(list(self.children.values())):
+            try:
+                os.killpg(child.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and any(c.poll() is None for c in self.children.values()):
+            time.sleep(0.05)
+        for child in self.children.values():
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait(timeout=2)
+        for name, identity in self.endpoints.items():
+            path = Path(name)
+            try:
+                info = path.lstat()
+                if (info.st_dev, info.st_ino) == identity:
+                    path.unlink()
+            except FileNotFoundError:
+                pass
+        for log in self.logs:
+            log.close()
+        emit('stopped; owned process groups and display endpoints cleaned')
+
+
+def main():
+    os.umask(0o077)
+    session = Session(arguments())
+    result = 1
+    try:
+        result = session.serve()
+    except InterruptedError:
+        result = 128 + session.stopping
+    except Exception as error:
+        emit(f'ERROR: {error}')
+        for name in session.children:
+            path = session.root / (name + '.log')
+            tail = path.read_text(errors='replace').splitlines()[-10:]
+            emit(f'{name} log tail:\n' + '\n'.join(tail))
+    finally:
+        session.cleanup()
+    return result
+
+
+if __name__ == '__main__':
+    sys.exit(main())

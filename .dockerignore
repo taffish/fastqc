@@ -1,0 +1,5 @@
+.git
+target
+tests
+__pycache__
+*.pyc

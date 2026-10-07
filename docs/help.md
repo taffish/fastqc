@@ -1,97 +1,79 @@
-taf-fastqc 0.12.1-r1
+fastqc 0.13.0-r1
 
-TAFFISH wrapper for FastQC, a quality-control tool for high-throughput
-sequencing data.
+Purpose:
+  Check FASTQ, SAM or BAM read quality and create offline HTML/ZIP reports.
 
 Usage:
-  taf-fastqc [TAF-APP-OPTION]
-  taf-fastqc [FASTQC-CMD] [FASTQC-ARGS...]
-  taf-fastqc [FASTQC-OPTION] [FASTQC-ARGS...]
-
-TAF app options:
-  -h, --help       Show this help text
-  -v, --version    Show package and command version
-  --compile        Print generated shell code instead of running it
-  --               Stop parsing TAFFISH wrapper options
-
-Upstream option calls:
-  taf-fastqc -- --version
+  mkdir -p qc
+  taf-fastqc fastqc --outdir qc reads.fastq.gz
   taf-fastqc -- --help
-  taf-fastqc --outdir fastqc_reports reads.fq.gz
 
-Upstream commands:
-  taf-fastqc fastqc --version
-  taf-fastqc fastqc --help
-  taf-fastqc fastqc reads.fq.gz
+Common tasks:
+  taf-fastqc fastqc --threads 8 --outdir qc sample1.fq.gz sample2.fq.gz
+  taf-fastqc fastqc --png --outdir qc reads.fq
+  taf-fastqc fastqc --extract --delete --outdir qc reads.fq
+  taf-fastqc fastqc --format bam --outdir qc aligned.bam
+  cat reads.fq | taf-fastqc fastqc --format fastq --outdir qc stdin:reads.fq
+  taf-fastqc fastqc --min_length 50 --max_length 300 --outdir qc reads.fq
+  taf-fastqc fastqc --adapters adapters.txt --outdir qc reads.fq
 
-Recommended examples:
-  taf-fastqc --version
-  taf-fastqc fastqc --version
-  taf-fastqc fastqc reads.fq.gz
-  taf-fastqc fastqc --outdir fastqc_reports reads.fq.gz
-  taf-fastqc fastqc --threads 4 --memory 512 --outdir fastqc_reports sample_R1.fq.gz sample_R2.fq.gz
-  taf-fastqc fastqc --extract --svg --outdir fastqc_reports reads.fq.gz
-  taf-fastqc fastqc --format sam --outdir fastqc_reports alignments.sam
-  taf-fastqc fastqc --adapters adapters.txt --contaminants contaminants.txt reads.fq.gz
-  taf-fastqc fastqc --limits limits.txt reads.fq.gz
+Required inputs:
+  FASTQ (plain, gzip or bzip2), SAM or BAM; input files must be readable.
+  --outdir must already exist. Without it, output is beside each input.
 
-Common FastQC options:
-  -o, --outdir             Existing output directory for reports
-  --extract                Extract the report zip after creation
-  --noextract              Keep only the HTML and zip outputs
-  --delete                 Delete the zip after --extract
-  -f, --format             Force fastq, sam, bam, sam_mapped, or bam_mapped
-  -t, --threads            Number of files processed in parallel
-  --memory                 Base memory in MB per thread
-  --svg                    Use SVG graphs in reports
-  --nogroup                Disable base grouping for reads longer than 50 bp
-  --expgroup               Use exponential base grouping
-  --kmers                  K-mer length, 2 to 10
-  --min_length             Artificial lower bound for sequence length grouping
-  --dup_length             Sequence truncation length for duplicate detection
-  --casava                 Treat input as raw Casava FASTQ groups
-  --nofilter               Keep Casava reads flagged as poor quality
-  --nano                   Treat input directories as Nanopore FAST5 data
-  -c, --contaminants       Custom contaminant file
-  -a, --adapters           Custom adapter file
-  -l, --limits             Custom module limits file
-  -d, --dir                Temporary directory
-  -q, --quiet              Suppress progress messages
-  -j, --java               Custom java executable path
+Common options:
+  --threads N        Total threads; up to 4 per file, use multiples of 4 above 4.
+  --memory MB        Base heap per concurrent file (default 512 MB).
+  --png              Embed PNG instead of the default SVG plots in HTML.
+  --phred64          Only for known legacy Phred+64 data; default is Phred+33.
+  --min_length N     Ignore reads shorter than N bases.
+  --max_length N     Ignore reads longer than N bases.
+  --adapters FILE    Custom name-tab-sequence adapter list.
+  --contaminants F   Custom name-tab-sequence contaminant list.
+  --limits FILE     Custom QC limits; mirror the bundled limits.txt format.
+  --dir DIR         Existing writable scratch directory.
+  --nogroup         Per-base plots; avoid this for very long reads.
 
-Notes:
-  - This command runs FastQC inside the TAFFISH container image.
-  - The clearest command-mode form is taf-fastqc fastqc ...
-  - taf-fastqc --help and taf-fastqc --version are handled by the TAFFISH
-    command wrapper. Use taf-fastqc fastqc --version or taf-fastqc -- --version
-    for the upstream FastQC version.
-  - If the first argument is a FastQC option, taf-fastqc forwards it to fastqc,
-    so taf-fastqc --outdir fastqc_reports reads.fq.gz also works.
-  - The common option list above is not exhaustive. The wrapper calls the
-    upstream fastqc script directly, so official FastQC command-line options
-    can be used as upstream implements them.
-  - FastQC writes one *_fastqc.html report and one *_fastqc.zip archive per
-    input file unless --extract and --delete change this behavior.
-  - The --outdir directory must already exist; FastQC will not create it.
-  - The app targets non-interactive command-line FastQC. Upstream no-argument
-    GUI mode is not useful inside a normal TAFFISH container.
-  - Standard FASTQ, gzip FASTQ, bzip2 FASTQ, SAM, and BAM report paths are
-    supported. Native arm64 validation does not cover --nano FAST5 mode because
-    upstream JHDF5 native libraries are bundled for Linux amd64/i386.
-  - For --nano FAST5 processing on arm64 hosts, use Docker/Podman amd64
-    platform emulation.
-  - Input and output paths should be accessible from the current working
-    directory or from mounted user paths.
+Key outputs:
+  qc/reads_fastqc.html     Open directly in a local web browser.
+  qc/reads_fastqc.zip      Metrics, summary and report images.
+  --extract creates reads_fastqc/; --delete removes the ZIP after extraction.
 
-Container:
-  image: ghcr.io/taffish/fastqc:0.12.1-r1
-  supported backends: apptainer, podman, docker
-  supported platforms: linux/amd64, linux/arm64
+Backend-specific use:
+  Docker:    TAFFISH_CONTAINER_BACKEND=docker taf-fastqc fastqc --outdir qc reads.fq
+  Podman:    TAFFISH_CONTAINER_BACKEND=podman taf-fastqc fastqc --outdir qc reads.fq
+  Apptainer: TAFFISH_CONTAINER_BACKEND=apptainer taf-fastqc fastqc --outdir qc reads.fq
+  Shared site config (administrator prepares readable /srv/fastqc-config):
+  Docker: TAFFISH_CONTAINER_BACKEND=docker TAFFISH_DOCKER_RUN_ARGS='-v /srv/fastqc-config:/config:ro' taf-fastqc fastqc --adapters /config/adapters.txt --outdir qc reads.fq
+  Podman: TAFFISH_CONTAINER_BACKEND=podman TAFFISH_PODMAN_RUN_ARGS='-v /srv/fastqc-config:/config:ro' taf-fastqc fastqc --adapters /config/adapters.txt --outdir qc reads.fq
+  Apptainer: TAFFISH_CONTAINER_BACKEND=apptainer TAFFISH_APPTAINER_RUN_ARGS='--bind /srv/fastqc-config:/config:ro' taf-fastqc fastqc --adapters /config/adapters.txt --outdir qc reads.fq
 
-Upstream:
-  project: FastQC
-  homepage: https://www.bioinformatics.babraham.ac.uk/projects/fastqc/
-  source:   https://github.com/s-andrews/FastQC
-  release:  https://github.com/s-andrews/FastQC/releases/tag/v0.12.1
-  license: GPL-3.0-or-later
-  citation: Andrews S. FastQC: a quality control tool for high throughput sequence data. 2010.
+Immediate notes:
+  Input-leading calls need the explicit fastqc command shown above.
+  Same-named reports can be overwritten: use a separate output directory per run.
+  Do not use old -o, --svg, --kmers, --nano or --minlength flags with 0.13.0.
+  WARN/FAIL QC modules are scientific flags, not necessarily execution failures.
+  The upstream warning spelling "Phred32" means Phred+33; check known encoding.
+  Legacy FAST5 is not validated here; use FASTQ for reproducible QC.
+  For paths with spaces, see the tested quoting examples in the README.
+
+Desktop GUI:
+  Docker: TAFFISH_CONTAINER_BACKEND=docker TAFFISH_DOCKER_RUN_ARGS='-p 127.0.0.1:15800:5800' taf-fastqc fastqc-gui --host-port 15800 --outdir gui-output --log-dir gui-logs
+  Podman: TAFFISH_CONTAINER_BACKEND=podman TAFFISH_PODMAN_RUN_ARGS='-p 127.0.0.1:15800:5800' taf-fastqc fastqc-gui --host-port 15800 --outdir gui-output --log-dir gui-logs
+  Apptainer: TAFFISH_CONTAINER_BACKEND=apptainer taf-fastqc fastqc-gui --port 15800 --bind-address 127.0.0.1 --display :87 --outdir gui-output --log-dir gui-logs
+  Wait for ready, then open the printed host URL in your browser.
+  Open reads with File > Open; save with File > Save Report to gui-output.
+  Ctrl-C stops this session; --log-dir keeps private diagnostic logs.
+  Remote: ssh -L 15800:127.0.0.1:15800 USER@HOST, then open the local URL.
+  No authentication: never expose the port publicly. Choose other ports if busy.
+  Do not run bare fastqc without input; use fastqc-gui for desktop sessions.
+
+More help:
+  taf-fastqc -- --help
+  https://github.com/taffish/fastqc
+
+Wrapper options:
+  taf-fastqc --help       Show this TAFFISH help.
+  taf-fastqc --version    Show wrapper version.
+  taf-fastqc --compile    Print generated shell.
+  taf-fastqc -- --version Show upstream version.
