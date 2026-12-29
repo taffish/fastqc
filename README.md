@@ -2,6 +2,8 @@
 
 `fastqc` packages FastQC for TAFFISH.
 
+> If you use TAFFISH in your research, please [cite the TAFFISH paper](https://doi.org/10.1093/bioinformatics/btag825).
+
 - Package/command: `fastqc` / `taf-fastqc`
 - Candidate identity: `0.13.0-r1`; upstream `FastQC v0.13.0`
 - Packaging license: Apache-2.0; upstream: GPL-3.0-or-later
@@ -325,3 +327,7 @@ Compiled ZIP SHA256:
 The old standard workflow was replaced as one byte-identical file from a fresh
 `taf new` template; no app-specific workflow edits. Source, checks and
 validation limits belong here and in release notes, not in installed help.
+
+## Citing TAFFISH
+
+Han K et al. [TAFFISH: shell-native command-level reproducibility for bioinformatics](https://doi.org/10.1093/bioinformatics/btag825). *Bioinformatics*. 2026;42(12):btag825.
