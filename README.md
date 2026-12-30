@@ -8,6 +8,13 @@ FastQC checks read quality in FASTQ, SAM or BAM files and produces an offline HT
 
 **[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Graphical Interface](#graphical-interface) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
 
+## What's Included
+
+TAFFISH provides two entry points for **FastQC 0.13.0**.
+
+- `fastqc` writes an HTML report and ZIP archive for each input. Put `fastqc` between the TAFFISH launcher and the first filename.
+- `fastqc-gui` starts a desktop session. Open the displayed URL in your browser. Keep it on localhost because the session has no authentication.
+
 ## Installation
 
 New to TAFFISH? [Install TAFFISH](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md#install-taffish) and prepare a supported container backend first.
