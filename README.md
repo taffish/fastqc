@@ -8,7 +8,7 @@ FastQC is developed by [Simon Andrews and contributors](https://github.com/s-and
 
 **TAFFISH Tool** · `fastqc` · `0.13.0-r1`
 
-📖 **Documentation** — Find installation instructions and package help on [TAFFISH Hub](https://taffish.github.io/en/apps/fastqc/0.13.0-r1/).\
+📖 **Usage guide** — See how to install and use this version on [TAFFISH Hub](https://taffish.github.io/en/apps/fastqc/0.13.0-r1/).\
 📦 **Container images** — Available on [Docker Hub](https://hub.docker.com/r/taffish/fastqc) and [GHCR](https://github.com/taffish/fastqc/pkgs/container/fastqc).
 
 **[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Graphical Interface](#graphical-interface) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
